@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixel Bird — Video</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #2b3fd4; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #panel {
+    position: fixed; top: 12px; left: 12px; padding: 12px 14px;
+    background: rgba(0,0,20,.45); color: #fff; border-radius: 10px;
+    font: 13px/1.6 -apple-system, system-ui, sans-serif; user-select: none;
+  }
+  #panel label { display: block; }
+  #panel input[type=range] { vertical-align: middle; width: 140px; }
+  #panel button, #panel input[type=file] { margin-top: 6px; font: inherit; }
+  body.dragging::after {
+    content: 'Drop video to pixelate'; position: fixed; inset: 0;
+    display: grid; place-items: center; font: 700 28px system-ui;
+    color: #fff; background: rgba(0,0,60,.55); pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<div id="panel">
+  <strong>Pixel bird from video</strong><br>
+  Drop a video anywhere, or <input type="file" id="file" accept="video/*"><br>
+  <label>Threshold <input type="range" id="thr" min="0" max="255" value="110"> <span id="thrV">110</span></label>
+  <label>Detail <input type="range" id="cols" min="40" max="220" value="120"> <span id="colsV">120</span></label>
+  <label><input type="checkbox" id="invert"> Bird is lighter than background</label>
+  <button id="demo">Play built-in demo clip</button>
+</div>
+
+<video id="vid" muted loop playsinline hidden></video>
+
+<script>
+// ============================================================
+// Turns any video into the dotted-pixel bird look:
+// each frame is sampled onto a coarse grid; cells darker (or
+// lighter) than the threshold become white squares on blue.
+// Works best with a bird against a clean sky. No preprocessing
+// of the video is needed — just drop in an MP4/WebM/MOV.
+// ============================================================
+const SKY = '#2b3fd4', DOT = '#ffffff', FILL = 0.62; // dot size as fraction of cell
+
+const canvas = document.getElementById('sky');
+const ctx = canvas.getContext('2d');
+const vid = document.getElementById('vid');
+const samp = document.createElement('canvas');       // offscreen sampler
+const sctx = samp.getContext('2d', { willReadFrequently: true });
+
+const ui = {
+  thr: document.getElementById('thr'),
+  cols: document.getElementById('cols'),
+  invert: document.getElementById('invert'),
+};
+
+function resize() {
+  canvas.width = innerWidth * devicePixelRatio;
+  canvas.height = innerHeight * devicePixelRatio;
+  ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+}
+addEventListener('resize', resize);
+resize();
+
+// ---- Load a video file ----
+function loadFile(file) {
+  if (!file || !file.type.startsWith('video/')) return;
+  vid.srcObject = null;
+  vid.src = URL.createObjectURL(file);
+  vid.play();
+}
+document.getElementById('file').onchange = e => loadFile(e.target.files[0]);
+addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });
+addEventListener('dragleave', () => document.body.classList.remove('dragging'));
+addEventListener('drop', e => {
+  e.preventDefault();
+  document.body.classList.remove('dragging');
+  loadFile(e.dataTransfer.files[0]);
+});
+
+// ---- Built-in demo clip: a dark flapping bird on a bright sky,
+// generated on a canvas and streamed into the <video>. ----
+document.getElementById('demo').onclick = () => {
+  const dc = document.createElement('canvas');
+  dc.width = 640; dc.height = 360;
+  const d = dc.getContext('2d');
+  (function demoFrame(t) {
+    d.fillStyle = '#cfe3ff';                          // bright sky
+    d.fillRect(0, 0, 640, 360);
+    const x = 140 + 360 * (0.5 + 0.5 * Math.sin(t / 4000));
+    const y = 190 + 30 * Math.sin(t / 1700);
+    const flap = Math.sin(t / 180);                   // -1 … 1 wingbeat
+    d.fillStyle = '#1a1a1a';
+    d.beginPath();                                    // body
+    d.ellipse(x, y, 48, 17, 0, 0, Math.PI * 2);
+    d.fill();
+    d.beginPath();                                    // head
+    d.arc(x + 54, y - 6, 14, 0, Math.PI * 2);
+    d.fill();
+    d.beginPath();                                    // tail
+    d.moveTo(x - 40, y - 6); d.lineTo(x - 78, y - 14 * flap - 4);
+    d.lineTo(x - 78, y + 10); d.lineTo(x - 40, y + 8);
+    d.closePath(); d.fill();
+    for (const s of [1, -0.7]) {                      // near + far wing
+      d.beginPath();
+      d.moveTo(x + 26, y - 6);                        // shoulder front
+      d.lineTo(x - 6 - 10 * s, y - 90 * flap * s);    // wing tip
+      d.lineTo(x - 26, y + 2);                        // shoulder back
+      d.closePath();
+      d.fill();
+    }
+    requestAnimationFrame(demoFrame);
+  })(0);
+  vid.src = '';
+  vid.srcObject = dc.captureStream(30);
+  vid.play();
+};
+
+// ---- Render loop ----
+function draw() {
+  ctx.fillStyle = SKY;
+  ctx.fillRect(0, 0, innerWidth, innerHeight);
+
+  if (vid.readyState >= 2 && vid.videoWidth) {
+    const cols = +ui.cols.value;
+    const rows = Math.max(2, Math.round(cols * vid.videoHeight / vid.videoWidth));
+    if (samp.width !== cols || samp.height !== rows) { samp.width = cols; samp.height = rows; }
+    sctx.drawImage(vid, 0, 0, cols, rows);
+    const px = sctx.getImageData(0, 0, cols, rows).data;
+
+    const cell = Math.min(innerWidth / cols, innerHeight / rows) * 0.92;
+    const dotSize = Math.max(1, cell * FILL);
+    const ox = (innerWidth - cols * cell) / 2;
+    const oy = (innerHeight - rows * cell) / 2;
+    const thr = +ui.thr.value, invert = ui.invert.checked;
+
+    ctx.fillStyle = DOT;
+    for (let i = 0, j = 0; j < cols * rows; j++, i += 4) {
+      const luma = 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+      if (invert ? luma > thr : luma < thr) {
+        const x = j % cols, y = (j - x) / cols;
+        ctx.fillRect(ox + x * cell + (cell - dotSize) / 2,
+                     oy + y * cell + (cell - dotSize) / 2, dotSize, dotSize);
+      }
+    }
+  }
+  document.getElementById('thrV').textContent = ui.thr.value;
+  document.getElementById('colsV').textContent = ui.cols.value;
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

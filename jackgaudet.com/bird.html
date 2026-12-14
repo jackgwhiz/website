@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixel Bird</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #2b3fd4; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<script>
+// ============================================================
+// Pixel eagle, soaring on a solid blue sky.
+// The bird is a grid of small white squares. Wing columns are
+// displaced vertically by a sine wave (tips move most) so the
+// wings flap; the body bobs gently in counter-phase.
+// Tweak the numbers in CONFIG to taste.
+// ============================================================
+const CONFIG = {
+  sky: '#2b3fd4',      // background blue
+  dot: '#ffffff',      // pixel color
+  cell: 10,            // grid cell size in px (bird scale)
+  dotSize: 6,          // square size within each cell (gap = cell - dotSize)
+  flapPeriod: 1100,    // ms per full flap
+  flapAmp: 8,          // max wingtip travel, in cells
+  bobAmp: 1.5,         // body bob, in cells
+};
+
+// ---- Build the base silhouette (facing viewer, wings spread) ----
+const COLS = 88, ROWS = 56;
+const CX = 44, CY = 24;          // shoulder line of the bird
+const HALF_SPAN = 38;            // wing length in cells
+
+const grid = [];                 // list of {x, y, u}  (u = 0 body … 1 wingtip)
+
+function put(x, y, u) {
+  x = Math.round(x); y = Math.round(y);
+  if (x >= 0 && x < COLS && y >= 0 && y < ROWS) grid.push({ x, y, u });
+}
+
+// Wings: a leading edge that sweeps up toward the tips and a chord
+// that tapers smoothly. Past 70% of the span the wing splits into
+// "finger" feathers hanging from the leading edge (2 on, 1 off).
+for (let dx = 3; dx <= HALF_SPAN; dx++) {
+  const u = dx / HALF_SPAN;
+  for (const side of [-1, 1]) {
+    const x = CX + side * dx;
+    const yTop = CY - 7 * Math.pow(u, 1.6);                // leading edge
+    let chord;
+    if (u <= 0.7) {
+      chord = 13 - 6 * u;                                  // smooth taper
+    } else {
+      if (dx % 3 === 0) continue;                          // finger gaps
+      chord = 8.8 * (1 - 0.45 * (u - 0.7) / 0.3);          // finger length
+    }
+    for (let y = yTop; y < yTop + chord; y++) put(x, y, u);
+  }
+}
+
+// Body: tapered vertical blob under the shoulder line
+for (let dy = -6; dy <= 10; dy++) {
+  const t = (dy + 6) / 16;
+  const half = Math.round(3 * Math.sin(Math.PI * Math.min(1, t * 1.1)));
+  for (let dx = -half; dx <= half; dx++) put(CX + dx, CY + dy, 0);
+}
+
+// Head + beak (head above the body, beak pointing left)
+for (let dy = -2; dy <= 2; dy++)
+  for (let dx = -2; dx <= 2; dx++)
+    if (dx * dx + dy * dy <= 6) put(CX + dx, CY - 8 + dy, 0);
+put(CX - 3, CY - 8, 0);
+put(CX - 4, CY - 7, 0);
+
+// Tail: solid fan below the body, notched only at the very tip
+for (let dy = 11; dy <= 17; dy++) {
+  const half = 2 + Math.round((dy - 11) * 0.5);
+  for (let dx = -half; dx <= half; dx++) {
+    if (dy >= 16 && ((dx + 100) % 3 === 0)) continue;      // feather tips
+    put(CX + dx, CY + dy, 0);
+  }
+}
+
+// ---- Animation ----
+const canvas = document.getElementById('sky');
+const ctx = canvas.getContext('2d');
+
+function resize() {
+  canvas.width = innerWidth * devicePixelRatio;
+  canvas.height = innerHeight * devicePixelRatio;
+  ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+}
+addEventListener('resize', resize);
+resize();
+
+function draw(now) {
+  const { sky, dot, cell, dotSize, flapPeriod, flapAmp, bobAmp } = CONFIG;
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, innerWidth, innerHeight);
+
+  const phase = Math.sin((now / flapPeriod) * Math.PI * 2);
+  const bob = Math.round(-phase * bobAmp);                 // body counter-bob
+
+  // center the bird on screen
+  const ox = (innerWidth - COLS * cell) / 2;
+  const oy = (innerHeight - ROWS * cell) / 2;
+  const inset = (cell - dotSize) / 2;
+
+  ctx.fillStyle = dot;
+  for (const p of grid) {
+    // tips travel the most; shoulders barely move (u^1.7 easing)
+    const flap = Math.round(phase * flapAmp * Math.pow(p.u, 1.7));
+    const y = p.y + flap + bob;
+    ctx.fillRect(ox + p.x * cell + inset, oy + y * cell + inset, dotSize, dotSize);
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
